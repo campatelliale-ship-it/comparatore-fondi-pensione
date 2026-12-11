@@ -1,165 +1,305 @@
-import streamlit as st
+from datetime import date, timedelta
+
 import pandas as pd
-import plotly.express as px
+import plotly.graph_objects as go
 import requests
+import streamlit as st
 import yfinance as yf
 from bs4 import BeautifulSoup
 
 
-st.set_page_config(layout="wide", page_title="Comparatore Fondi Pensione")
+st.set_page_config(
+    layout="centered",
+    page_title="Fondi Pensione",
+    page_icon="📊",
+)
+
+# =====================================================
+# COSTANTI
+# =====================================================
+
+COLORI = {
+    "SecondaPensione": "#1D4ED8",
+    "CorePension": "#0284C7",
+    "Allianz": "#BE123C",
+    "Cometa Crescita": "#B45309",
+}
+MEDAGLIE = ["🥇", "🥈", "🥉"]
+PERIODI = ["YTD", "1 Anno", "3 Anni", "5 Anni", "Dal Lancio", "Personalizzato"]
+ETICHETTE_PERIODO = {
+    "YTD": "da inizio anno",
+    "1 Anno": "ultimo anno",
+    "3 Anni": "ultimi 3 anni",
+    "5 Anni": "ultimi 5 anni",
+    "Dal Lancio": "dal lancio",
+    "Personalizzato": "personalizzato",
+}
+DATA_MINIMA = date(2000, 1, 1)
+
+URL_SECONDAPENSIONE = "https://www.secondapensione.it/product-services/fdr/share/v3/isin/QS0000003561"
+URL_COREPENSION = "https://www.corepension.it/product-services/fdr/share/v3/isin/QS0000061309"
+URL_COMETA = "https://www.cometafondo.it/andamenti/crescita/"
+TICKER_ALLIANZ = "0P0000CWZR.F"
 
 
 # =====================================================
-# STILE
+# STILE (tema chiaro fisso, contrasto alto)
 # =====================================================
 
 st.markdown("""
 <style>
-.stApp {
-    background-color: #F8FAFC;
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+
+html, body, [class*="css"], .stApp {
+    font-family: 'Inter', sans-serif;
+    color: #0F172A;
 }
 
-/* ---------- SIDEBAR ---------- */
-section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0A3D91 0%, #082D6B 100%);
-    width: 280px !important;
-    min-width: 280px !important;
-    border-right: 1px solid rgba(255,255,255,0.08);
+#MainMenu, footer { visibility: hidden; }
+header[data-testid="stHeader"] { background: transparent; }
+
+.stApp { background: #F1F5F9; }
+
+.block-container {
+    padding: 1rem 0.9rem 2.5rem 0.9rem;
+    max-width: 760px;
 }
-section[data-testid="stSidebar"] > div:first-child {
-    padding-top: 1.5rem;
+
+/* Testi di Streamlit sempre scuri e leggibili */
+.stApp p, .stApp li, .stApp span, .stApp label, .stApp h1,
+.stApp h2, .stApp h3, .stApp h4 {
+    color: #0F172A;
 }
-section[data-testid="stSidebar"] h1,
-section[data-testid="stSidebar"] h2,
-section[data-testid="stSidebar"] h3,
-section[data-testid="stSidebar"] h4 {
+
+/* ---------- HERO ---------- */
+.hero {
+    background: #1E3A8A;
+    border-radius: 16px;
+    padding: 20px 18px;
+    margin-bottom: 1rem;
+}
+.hero h1 {
     color: #FFFFFF !important;
+    margin: 0;
+    font-size: 1.45rem;
+    font-weight: 800;
+    line-height: 1.2;
 }
-section[data-testid="stSidebar"] label p,
-section[data-testid="stSidebar"] p {
+.hero p {
     color: #FFFFFF !important;
-}
-section[data-testid="stSidebar"] small,
-section[data-testid="stSidebar"] .stCaptionContainer p {
-    color: #B9D7FF !important;
-}
-section[data-testid="stSidebar"] hr {
-    border-color: rgba(255,255,255,0.2) !important;
-    margin: 1rem 0;
+    margin: 0.4rem 0 0 0;
+    font-size: 0.95rem;
 }
 
-/* Selectbox e date: sfondo bianco, testo blu */
-section[data-testid="stSidebar"] [data-baseweb="select"] > div,
-section[data-testid="stSidebar"] [data-baseweb="input"] {
-    background-color: #FFFFFF !important;
-    border: 2px solid #4DA3FF !important;
-    border-radius: 10px !important;
-    min-height: 44px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+/* ---------- PANNELLO CONTROLLI ---------- */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #FFFFFF;
+    border-radius: 14px !important;
+    border: 1px solid #CBD5E1 !important;
 }
-section[data-testid="stSidebar"] [data-baseweb="select"] *,
-section[data-testid="stSidebar"] input {
-    color: #0A3D91 !important;
-    font-weight: 600 !important;
-}
-section[data-testid="stSidebar"] [data-baseweb="select"] svg {
-    fill: #0A3D91 !important;
+.etichetta-controllo {
+    color: #1E293B !important;
+    font-weight: 700;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin: 0 0 0.4rem 0;
 }
 
-/* Menu a tendina aperto (è in un portale, fuori dalla sidebar) */
-div[role="listbox"] { background-color: #FFFFFF !important; }
-div[role="option"] { color: #0A3D91 !important; }
-div[role="option"]:hover { background-color: #EAF4FF !important; }
-
-/* ---------- MAIN ---------- */
-h1, h2, h3 {
-    color: #0A3D91;
+/* Pillole: non selezionate ben visibili, selezionate piene e scure */
+div[data-testid="stPills"] button {
+    font-weight: 600;
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 999px !important;
+    border: 1.5px solid #94A3B8 !important;
+    background: #FFFFFF !important;
+    color: #1E293B !important;
+}
+div[data-testid="stPills"] button[aria-checked="true"],
+div[data-testid="stPills"] button[aria-selected="true"] {
+    background: #1E40AF !important;
+    color: #FFFFFF !important;
+    border-color: #1E40AF !important;
 }
 
-div[data-testid="stMetric"] {
-    background: linear-gradient(135deg, #ffffff, #f5f9ff);
-    border-left: 6px solid #0078D4;
+/* ---------- TITOLI ---------- */
+.sezione { margin: 1.2rem 0 0.6rem 0; }
+.sezione h2 {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #0F172A !important;
+    margin: 0;
+}
+.sezione span {
+    font-size: 0.85rem;
+    color: #334155;
+}
+
+/* ---------- CARD FONDO ---------- */
+.card-fondo {
+    background: #FFFFFF;
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 0.7rem;
+    border: 1px solid #CBD5E1;
+    border-left: 6px solid var(--c);
+}
+.card-fondo .riga-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.card-fondo .nome {
+    font-size: 1rem;
+    font-weight: 700;
+    color: #0F172A;
+}
+.card-fondo .medaglia { font-size: 1.2rem; }
+.card-fondo .rendimento {
+    font-size: 1.8rem;
+    font-weight: 800;
+    margin-top: 2px;
+}
+.card-fondo .rendimento.pos { color: #047857; }
+.card-fondo .rendimento.neg { color: #BE123C; }
+.card-fondo .dettagli {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #CBD5E1;
+}
+.card-fondo .dettagli .etichetta {
+    font-size: 0.68rem;
+    color: #334155;
+    text-transform: uppercase;
+    font-weight: 700;
+}
+.card-fondo .dettagli .numero {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #0F172A;
+}
+
+/* ---------- EFFICIENZA ---------- */
+.efficienza {
+    background: #FEF3C7;
+    border: 1px solid #D97706;
     border-radius: 12px;
-    padding: 8px;
-    min-height: 95px;
-    box-shadow: 0px 4px 12px rgba(0,120,212,0.15);
+    padding: 12px 14px;
+    margin: 0.4rem 0 0.8rem 0;
+    font-size: 0.95rem;
+    color: #0F172A;
 }
 
-div[data-testid="stDataFrame"] {
-    background: white;
+/* ---------- NOTE ---------- */
+.nota {
+    font-size: 0.85rem;
+    color: #78350F;
+    background: #FEF3C7;
+    border: 1px solid #D97706;
     border-radius: 12px;
-    padding: 10px;
+    padding: 8px 12px;
+    margin: 0.5rem 0;
+}
+
+/* ---------- TAB ---------- */
+button[data-baseweb="tab"] {
+    font-weight: 700 !important;
+    font-size: 0.9rem !important;
+    color: #334155 !important;
+}
+button[data-baseweb="tab"][aria-selected="true"] { color: #1E40AF !important; }
+div[data-baseweb="tab-highlight"] {
+    background: #1E40AF !important;
+    height: 3px !important;
+}
+
+/* ---------- FOOTER ---------- */
+.footer {
+    color: #475569;
+    font-size: 0.78rem;
+    margin-top: 1.8rem;
+    text-align: center;
 }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("📊 Comparatore Fondi Pensione")
-st.caption(
-    "Analisi comparativa di fondi pensione con "
-    "rendimento, volatilità, drawdown ed efficienza."
+
+# =====================================================
+# HERO
+# =====================================================
+
+st.markdown(
+    '<div class="hero">'
+    '<h1>📊 Fondi Pensione</h1>'
+    '<p>Confronta rendimento e rischio dei fondi a comparto Crescita.</p>'
+    '</div>',
+    unsafe_allow_html=True,
 )
-st.markdown("""
-### 📱 Versione Mobile
-Confronta rapidamente rendimenti, volatilità e drawdown dei fondi pensione selezionati.
-""")
+
 
 # =====================================================
-# SIDEBAR
+# CONTROLLI (in cima, pensati per il tocco)
 # =====================================================
 
-with st.sidebar:
-    st.markdown("## ⚙️ Impostazioni")
-    st.caption("Scegli il periodo e i fondi da confrontare")
-    st.divider()
-
-    st.markdown("#### 📅 Periodo")
-    periodo = st.selectbox(
+with st.container(border=True):
+    st.markdown('<p class="etichetta-controllo">📅 Periodo</p>', unsafe_allow_html=True)
+    periodo = st.pills(
         "Periodo",
-        ["YTD", "1 Anno", "3 Anni", "5 Anni", "Dal Lancio", "Personalizzato"],
+        PERIODI,
+        default="YTD",
+        selection_mode="single",
         label_visibility="collapsed",
-    )
+    ) or "YTD"
 
     data_inizio_custom = None
     data_fine_custom = None
 
     if periodo == "Personalizzato":
-        data_inizio_custom = st.date_input(
-            "Data iniziale",
-            value=pd.Timestamp.today() - pd.DateOffset(years=1),
-        )
-        data_fine_custom = st.date_input(
-            "Data finale",
-            value=pd.Timestamp.today(),
-        )
-        st.caption(
-            f"{data_inizio_custom:%d/%m/%Y} → {data_fine_custom:%d/%m/%Y}"
-        )
+        oggi = date.today()
+        c1, c2 = st.columns(2)
+        with c1:
+            data_inizio_custom = st.date_input(
+                "Dal",
+                value=oggi - timedelta(days=365),
+                min_value=DATA_MINIMA,
+                max_value=oggi,
+                format="DD/MM/YYYY",
+            )
+        with c2:
+            data_fine_custom = st.date_input(
+                "Al",
+                value=oggi,
+                min_value=DATA_MINIMA,
+                max_value=oggi,
+                format="DD/MM/YYYY",
+            )
+        if data_inizio_custom >= data_fine_custom:
+            st.error("La data iniziale deve essere precedente alla finale.")
+            st.stop()
 
-    st.divider()
+    st.markdown(
+        '<p class="etichetta-controllo" style="margin-top:0.8rem">📂 Fondi</p>',
+        unsafe_allow_html=True,
+    )
+    fondi_selezionati = st.pills(
+        "Fondi",
+        list(COLORI.keys()),
+        default=list(COLORI.keys()),
+        selection_mode="multi",
+        label_visibility="collapsed",
+    ) or []
 
-    st.markdown("#### 📂 Fondi da confrontare")
-    sp_sel = st.toggle("SecondaPensione", value=True)
-    cp_sel = st.toggle("CorePension", value=True)
-    al_sel = st.toggle("Allianz", value=True)
-    com_sel = st.toggle("Cometa Crescita", value=True)
-
-    fondi_selezionati = [
-        nome
-        for nome, attivo in [
-            ("SecondaPensione", sp_sel),
-            ("CorePension", cp_sel),
-            ("Allianz", al_sel),
-            ("Cometa Crescita", com_sel),
-        ]
-        if attivo
-    ]
-
-    st.divider()
-    st.caption(f"✅ {len(fondi_selezionati)} fondi selezionati")
-
+    if st.button("🔄 Aggiorna dati"):
+        st.cache_data.clear()
+        st.rerun()
 
 if not fondi_selezionati:
-    st.warning("Seleziona almeno un fondo dalla sidebar.")
+    st.info("Seleziona almeno un fondo per iniziare.")
     st.stop()
 
 
@@ -182,33 +322,45 @@ def filtra_periodo(df):
         ].reset_index(drop=True)
 
     if periodo == "YTD":
-        fine_anno_precedente = pd.Timestamp(
-            year=ultima_data.year - 1, month=12, day=31
-        )
+        fine_anno_precedente = pd.Timestamp(year=ultima_data.year - 1, month=12, day=31)
         punto_partenza = df[df["Data"] <= fine_anno_precedente].tail(1)
         periodo_corrente = df[df["Data"] > fine_anno_precedente]
-        return pd.concat(
-            [punto_partenza, periodo_corrente]
-        ).reset_index(drop=True)
+        return pd.concat([punto_partenza, periodo_corrente]).reset_index(drop=True)
 
     anni = {"1 Anno": 1, "3 Anni": 3, "5 Anni": 5}[periodo]
     data_inizio = ultima_data - pd.DateOffset(years=anni)
-
     return df[df["Data"] >= data_inizio].reset_index(drop=True)
 
 
 def uniforma_mensile(df):
+    return df.set_index("Data").resample("ME").last().ffill().reset_index()
+
+
+def card_fondo(riga, posizione):
+    medaglia = MEDAGLIE[posizione] if posizione < 3 else f"#{posizione + 1}"
+    rend = riga["Rendimento %"]
+    classe = "pos" if rend >= 0 else "neg"
     return (
-        df.set_index("Data")
-        .resample("ME")
-        .last()
-        .ffill()
-        .reset_index()
+        f'<div class="card-fondo" style="--c:{COLORI[riga["Fondo"]]}">'
+        f'  <div class="riga-top">'
+        f'    <div class="nome">{riga["Fondo"]}</div>'
+        f'    <div class="medaglia">{medaglia}</div>'
+        f'  </div>'
+        f'  <div class="rendimento {classe}">{rend:+.2f}%</div>'
+        f'  <div class="dettagli">'
+        f'    <div><div class="etichetta">Volatilità</div>'
+        f'      <div class="numero">{riga["Volatilità %"]:.2f}%</div></div>'
+        f'    <div><div class="etichetta">Max DD</div>'
+        f'      <div class="numero">{riga["Max Drawdown %"]:.2f}%</div></div>'
+        f'    <div><div class="etichetta">Efficienza</div>'
+        f'      <div class="numero">{riga["Efficienza"]:.2f}</div></div>'
+        f'  </div>'
+        f'</div>'
     )
 
 
 # =====================================================
-# CARICAMENTO DATI (con cache di 1 ora)
+# CARICAMENTO DATI (cache di 1 ora, invariato)
 # =====================================================
 
 @st.cache_data(ttl=3600, show_spinner="Scarico i dati SecondaPensione...")
@@ -218,7 +370,6 @@ def carica_amundi(url):
         "accept": "application/json",
         "content-type": "application/json",
     }
-
     response = requests.post(url, json=payload, headers=headers, timeout=30)
     data = response.json()
 
@@ -226,34 +377,23 @@ def carica_amundi(url):
     df["Data"] = pd.to_datetime(df["date"])
     df["NAV"] = pd.to_numeric(df["value"], errors="coerce")
 
-    return (
-        df[["Data", "NAV"]]
-        .dropna()
-        .sort_values("Data")
-        .reset_index(drop=True)
-    )
+    return df[["Data", "NAV"]].dropna().sort_values("Data").reset_index(drop=True)
 
 
 @st.cache_data(ttl=3600, show_spinner="Scarico i dati Allianz...")
 def carica_allianz():
-    ticker = yf.Ticker("0P0000CWZR.F")
+    ticker = yf.Ticker(TICKER_ALLIANZ)
     df = ticker.history(period="max").reset_index()
 
     df["Data"] = pd.to_datetime(df["Date"]).dt.tz_localize(None)
     df["NAV"] = pd.to_numeric(df["Close"], errors="coerce")
 
-    return (
-        df[["Data", "NAV"]]
-        .dropna()
-        .sort_values("Data")
-        .reset_index(drop=True)
-    )
+    return df[["Data", "NAV"]].dropna().sort_values("Data").reset_index(drop=True)
 
 
 @st.cache_data(ttl=3600, show_spinner="Scarico i dati Cometa...")
 def carica_cometa():
-    url = "https://www.cometafondo.it/andamenti/crescita/"
-    html = requests.get(url, timeout=30).text
+    html = requests.get(URL_COMETA, timeout=30).text
     soup = BeautifulSoup(html, "html.parser")
 
     tabella = soup.find("table")
@@ -268,7 +408,7 @@ def carica_cometa():
             ])
 
     df = pd.DataFrame(righe, columns=["Data", "NAV"])
-    df = df[df["Data"] != "DATA"]
+    df = df[df["Data"] != "DATA"].copy()
 
     df["Data"] = pd.to_datetime("01/" + df["Data"], format="%d/%m/%Y")
     df["NAV"] = df["NAV"].str.replace(",", ".", regex=False).astype(float)
@@ -277,12 +417,8 @@ def carica_cometa():
 
 
 LOADER = {
-    "SecondaPensione": lambda: carica_amundi(
-        "https://www.secondapensione.it/product-services/fdr/share/v3/isin/QS0000003561"
-    ),
-    "CorePension": lambda: carica_amundi(
-        "https://www.corepension.it/product-services/fdr/share/v3/isin/QS0000061309"
-    ),
+    "SecondaPensione": lambda: carica_amundi(URL_SECONDAPENSIONE),
+    "CorePension": lambda: carica_amundi(URL_COREPENSION),
     "Allianz": carica_allianz,
     "Cometa Crescita": carica_cometa,
 }
@@ -292,20 +428,33 @@ LOADER = {
 # ELABORAZIONE
 # =====================================================
 
-# 1. Scarica solo i fondi selezionati, filtra il periodo, uniforma a mese
 fondi_df = {}
+esclusi = []
+
 for nome in fondi_selezionati:
-    df = LOADER[nome]()
+    try:
+        df = LOADER[nome]()
+    except Exception as e:
+        esclusi.append((nome, str(e)))
+        continue
+
     df = filtra_periodo(df)
+    if df.empty:
+        esclusi.append((nome, "nessun dato nel periodo selezionato"))
+        continue
+
     df = uniforma_mensile(df)
     df["Fondo"] = nome
     fondi_df[nome] = df
 
-# 2. Usa solo le date comuni a tutti i fondi selezionati
+if not fondi_df:
+    st.error("Nessun dato disponibile per i fondi selezionati.")
+    st.stop()
+
 inizio_comune = max(df["Data"].min() for df in fondi_df.values())
 fine_comune = min(df["Data"].max() for df in fondi_df.values())
 
-for nome in fondi_df:
+for nome in list(fondi_df.keys()):
     df = fondi_df[nome]
     df = df[(df["Data"] >= inizio_comune) & (df["Data"] <= fine_comune)]
     df = df.reset_index(drop=True).copy()
@@ -315,131 +464,168 @@ for nome in fondi_df:
 dati = pd.concat(fondi_df.values(), ignore_index=True)
 
 
-# 3. Statistiche per ogni fondo selezionato
-statistiche = []
+# ---------- STATISTICHE ----------
 
+righe_stat = []
 for nome, df in fondi_df.items():
-    rendimento = (df["NAV"].iloc[-1] / df["NAV"].iloc[0] - 1) * 100
+    nav = df["NAV"]
+    rendimento = (nav.iloc[-1] / nav.iloc[0] - 1) * 100
 
-    rendimenti_mensili = df["NAV"].pct_change().dropna()
+    rendimenti_mensili = nav.pct_change().dropna()
     volatilita = rendimenti_mensili.std() * (12 ** 0.5) * 100
 
-    drawdown = (df["NAV"] / df["NAV"].cummax() - 1) * 100
-    max_drawdown = drawdown.min()
+    drawdown = (nav / nav.cummax() - 1) * 100
 
-    statistiche.append({
+    righe_stat.append({
         "Fondo": nome,
         "Rendimento %": round(rendimento, 2),
         "Volatilità %": round(volatilita, 2),
-        "Max Drawdown %": round(max_drawdown, 2),
+        "Max Drawdown %": round(drawdown.min(), 2),
     })
 
-statistiche = pd.DataFrame(statistiche)
-
+statistiche = pd.DataFrame(righe_stat)
 statistiche["Efficienza"] = (
-    statistiche["Rendimento %"]
-    / statistiche["Volatilità %"].replace(0, pd.NA)
+    statistiche["Rendimento %"] / statistiche["Volatilità %"].replace(0, pd.NA)
 ).round(2)
 
 statistiche = statistiche.sort_values(
-    "Efficienza", ascending=False
+    "Efficienza", ascending=False, na_position="last"
 ).reset_index(drop=True)
 
+per_rendimento = (
+    statistiche.sort_values("Rendimento %", ascending=False).reset_index(drop=True)
+)
+
 
 # =====================================================
-# KPI RENDIMENTO
+# RIEPILOGO
 # =====================================================
 
-st.subheader(f"🏆 Rendimento periodo selezionato ({periodo})")
+st.markdown(
+    f'<div class="sezione"><h2>Rendimento {ETICHETTE_PERIODO[periodo]}</h2>'
+    f'<span>{inizio_comune:%d/%m/%Y} → {fine_comune:%d/%m/%Y}</span></div>',
+    unsafe_allow_html=True,
+)
 
-for _, riga in statistiche.iterrows():
-    st.metric(
-        label=riga["Fondo"],
-        value=f"{riga['Rendimento %']:.2f}%"
-    )
+for i, (_, riga) in enumerate(per_rendimento.iterrows()):
+    st.markdown(card_fondo(riga, i), unsafe_allow_html=True)
 
 migliore = statistiche.dropna(subset=["Efficienza"])
 if not migliore.empty:
-    migliore = migliore.iloc[0]
-    st.info(
-        f"🏆 Migliore efficienza: {migliore['Fondo']} "
-        f"(Indice {migliore['Efficienza']:.2f})"
+    m = migliore.iloc[0]
+    st.markdown(
+        f'<div class="efficienza">🏆 <b>Migliore efficienza: {m["Fondo"]}</b>'
+        f'<br>Indice {m["Efficienza"]:.2f}</div>',
+        unsafe_allow_html=True,
+    )
+
+if esclusi:
+    st.markdown(
+        '<div class="nota">Non inclusi: '
+        + ", ".join(n for n, _ in esclusi)
+        + ". Vedi 'Dettagli' in fondo.</div>",
+        unsafe_allow_html=True,
     )
 
 
 # =====================================================
-# GRAFICO
+# GRAFICO (compatto, legenda sotto, testi scuri)
 # =====================================================
 
-fig = px.line(
-    dati,
-    x="Data",
-    y="Base100",
-    color="Fondo",
-    title=f"Confronto Fondi Pensione - {periodo}",
-)
+def grafico_andamento(dati):
+    fig = go.Figure()
 
-fig.update_traces(
-    line=dict(width=4),
-    hovertemplate=(
-        "<b>%{fullData.name}</b><br>"
-        "Data: %{x|%d/%m/%Y}<br>"
-        "Indice: %{y:.2f}<extra></extra>"
-    ),
-)
+    for nome, df in dati.groupby("Fondo", sort=False):
+        fig.add_scatter(
+            x=df["Data"],
+            y=df["Base100"],
+            mode="lines",
+            name=nome,
+            line=dict(color=COLORI[nome], width=2.8),
+            hovertemplate=f"<b>{nome}</b>: %{{y:.2f}}<extra></extra>",
+        )
 
-fig.update_layout(
-    template="plotly_white",
-    height=700,
-    hovermode="x unified",
-    legend_title="Fondi",
-    margin=dict(l=20, r=20, t=40, b=20),
-    yaxis_range=[
-        dati["Base100"].min() - 1,
-        dati["Base100"].max() + 1,
-    ],
-)
+    fig.add_hline(y=100, line_dash="dot", line_color="#64748B", line_width=1)
 
-# Etichetta di rendimento alla fine di ogni curva
-ultimi = dati.sort_values("Data").groupby("Fondo").tail(1).copy()
-ultimi["Etichetta"] = (
-    "+" + (ultimi["Base100"] - 100).round(2).astype(str) + "%"
-)
-
-fig.add_scatter(
-    x=ultimi["Data"],
-    y=ultimi["Base100"],
-    mode="text",
-    text=ultimi["Etichetta"],
-    textposition="middle right",
-    showlegend=False,
-    hoverinfo="skip",
-)
-
-st.plotly_chart(fig, width="stretch")
+    fig.update_layout(
+        template="plotly_white",
+        height=360,
+        hovermode="x unified",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="Inter, sans-serif", size=13, color="#0F172A"),
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.12,
+            xanchor="center",
+            x=0.5,
+            title=None,
+            font=dict(color="#0F172A"),
+        ),
+        margin=dict(l=8, r=8, t=16, b=8),
+        xaxis=dict(
+            showgrid=False,
+            tickformat="%b %y",
+            title=None,
+            tickfont=dict(color="#0F172A"),
+            linecolor="#94A3B8",
+        ),
+        yaxis=dict(
+            title=None,
+            gridcolor="#CBD5E1",
+            tickfont=dict(color="#0F172A"),
+            range=[dati["Base100"].min() - 1, dati["Base100"].max() + 1],
+        ),
+    )
+    return fig
 
 
 # =====================================================
-# RANKING E DETTAGLIO
+# SCHEDE
 # =====================================================
 
-st.subheader("🏅 Ranking rendimento")
-
-ranking = (
-    statistiche[["Fondo", "Rendimento %"]]
-    .sort_values("Rendimento %", ascending=False)
-    .reset_index(drop=True)
+tab_andamento, tab_ranking, tab_dettagli = st.tabs(
+    ["📈 Andamento", "🏅 Ranking", "📋 Dettagli"]
 )
 
-medaglie = ["🥇", "🥈", "🥉"]
-
-for i, (_, riga) in enumerate(ranking.iterrows(), start=1):
-
-    emoji = medaglie[i - 1] if i <= 3 else "🏅"
-
-    st.success(
-        f"{emoji} {i}° {riga['Fondo']}  |  {riga['Rendimento %']:.2f}%"
+with tab_andamento:
+    st.plotly_chart(
+        grafico_andamento(dati),
+        width="stretch",
+        config={"displayModeBar": False},
     )
 
-with st.expander("📈 Dettaglio statistiche"):
-    st.dataframe(statistiche, use_container_width=True, hide_index=True)
+with tab_ranking:
+    for i, (_, riga) in enumerate(per_rendimento.iterrows()):
+        medaglia = MEDAGLIE[i] if i < 3 else f"#{i + 1}"
+        classe = "pos" if riga["Rendimento %"] >= 0 else "neg"
+        st.markdown(
+            f'<div class="card-fondo" style="--c:{COLORI[riga["Fondo"]]}">'
+            f'<div class="riga-top">'
+            f'<div class="nome">{medaglia} {riga["Fondo"]}</div>'
+            f'<div class="rendimento {classe}" style="font-size:1.3rem">'
+            f'{riga["Rendimento %"]:+.2f}%</div></div></div>',
+            unsafe_allow_html=True,
+        )
+
+with tab_dettagli:
+    with st.expander("ℹ️ Come leggere le metriche"):
+        st.markdown(
+            "- **Rendimento**: variazione della quota nel periodo.\n"
+            "- **Volatilità**: quanto variano i rendimenti. Più è bassa, più il percorso è stabile.\n"
+            "- **Max DD (drawdown)**: la perdita massima dal picco precedente. Più è vicino a zero, meglio è.\n"
+            "- **Efficienza**: rendimento diviso volatilità. Più è alta, meglio è."
+        )
+    st.dataframe(statistiche, width="stretch", hide_index=True)
+
+    if esclusi:
+        with st.expander("🔎 Dettagli fonti"):
+            for nome, msg in esclusi:
+                st.markdown(f"⚠️ **{nome}**: {msg}")
+
+
+st.markdown(
+    '<div class="footer">Dati a fini informativi · non costituiscono consulenza finanziaria</div>',
+    unsafe_allow_html=True,
+)
